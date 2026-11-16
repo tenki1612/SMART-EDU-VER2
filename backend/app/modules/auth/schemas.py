@@ -1,5 +1,5 @@
-from typing import Optional
-from pydantic import BaseModel, EmailStr
+from typing import Optional, List
+from pydantic import BaseModel, EmailStr, Field
 from app.core.permissions import RoleEnum
 
 class LoginRequest(BaseModel):
@@ -50,13 +50,17 @@ class UserInfoResponse(BaseModel):
         from_attributes = True
 
 class ForgotPasswordRequest(BaseModel):
-    identifier: str
+    identifier: str = Field(..., description="Tên đăng nhập, email hoặc số điện thoại")
+    channel: Optional[str] = Field("ALL", description="Kênh nhận OTP: 'ALL', 'EMAIL', hoặc 'SMS'")
 
 class ForgotPasswordResponse(BaseModel):
     identifier: str
     reset_code: str
     expires_in_minutes: int = 15
     message: str
+    sent_to_email: Optional[str] = Field(None, description="Email nhận mã (đã ẩn bảo mật)")
+    sent_to_phone: Optional[str] = Field(None, description="Số điện thoại nhận mã (đã ẩn bảo mật)")
+    channels: List[str] = Field(default_factory=list, description="Danh sách các kênh đã gửi mã OTP")
 
 class ResetPasswordRequest(BaseModel):
     identifier: str

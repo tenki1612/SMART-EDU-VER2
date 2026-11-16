@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { authApi } from '../services/api';
@@ -39,6 +39,9 @@ export const LoginView = () => {
 
   // Forgot password flow state
   const [forgotIdentifier, setForgotIdentifier] = useState('');
+  const [otpChannel, setOtpChannel] = useState('ALL'); // 'ALL' | 'EMAIL' | 'SMS'
+  const [sentInfo, setSentInfo] = useState({ email: '', phone: '', channels: [] });
+  const [resendCooldown, setResendCooldown] = useState(0);
   const [resetCode, setResetCode] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -46,6 +49,15 @@ export const LoginView = () => {
   const [forgotError, setForgotError] = useState('');
   const [isForgotLoading, setIsForgotLoading] = useState(false);
   const [generatedOtp, setGeneratedOtp] = useState('');
+
+  // Bộ đếm ngược thời gian gửi lại mã OTP
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setInterval(() => {
+      setResendCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [resendCooldown]);
 
   // Handle standard login
   const handleSubmit = async (e) => {
@@ -103,20 +115,32 @@ export const LoginView = () => {
   };
 
   // Step 1: Request OTP for password reset
-  const handleRequestOtp = async (e) => {
-    e.preventDefault();
+  const handleRequestOtp = async (e, customIdentifier = null) => {
+    if (e) e.preventDefault();
+    const idToUse = (customIdentifier || forgotIdentifier).trim();
+    if (!idToUse) {
+      setForgotError('Vui lòng nhập tên đăng nhập, email hoặc số điện thoại.');
+      return;
+    }
+
     setForgotError('');
     setForgotMsg('');
     setIsForgotLoading(true);
 
     try {
-      const res = await authApi.forgotPassword(forgotIdentifier);
+      const res = await authApi.forgotPassword(idToUse, otpChannel);
       setGeneratedOtp(res.data.reset_code);
       setResetCode(res.data.reset_code);
-      const msg = `Mã xác thực OTP đã được tạo: ${res.data.reset_code}`;
+      setSentInfo({
+        email: res.data.sent_to_email || '',
+        phone: res.data.sent_to_phone || '',
+        channels: res.data.channels || []
+      });
+      const msg = res.data.message || `Mã xác thực OTP đã được gửi đến tài khoản của bạn.`;
       setForgotMsg(msg);
-      toast.success('Mã OTP khôi phục đã được tạo thành công!');
+      toast.success(msg);
       setAuthMode('forgot_reset');
+      setResendCooldown(60); // 60s đếm ngược
     } catch (err) {
       const msg = err.message || 'Không thể tạo yêu cầu đặt lại mật khẩu.';
       setForgotError(msg);
@@ -608,7 +632,7 @@ export const LoginView = () => {
                 <div className="space-y-1">
                   <h2 className="text-2xl font-black text-slate-900 tracking-tight">Quên mật khẩu</h2>
                   <p className="text-xs text-slate-500">
-                    Nhập tên đăng nhập hoặc email đã đăng ký để nhận mã OTP xác thực khôi phục tài khoản
+                    Nhập tên đăng nhập, email hoặc số điện thoại để nhận mã OTP xác thực khôi phục tài khoản
                   </p>
                 </div>
 
@@ -621,17 +645,59 @@ export const LoginView = () => {
 
                 <form onSubmit={handleRequestOtp} className="mt-6 space-y-4 text-xs">
                   <div>
-                    <label className="font-bold text-slate-700 block mb-1.5">Tên đăng nhập hoặc Email:</label>
+                    <label className="font-bold text-slate-700 block mb-1.5">Tên đăng nhập, Email hoặc Số điện thoại:</label>
                     <div className="relative">
                       <Mail className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
                       <input
                         type="text"
                         required
-                        placeholder="Nhập username hoặc email..."
+                        placeholder="Nhập username, email hoặc SĐT..."
                         value={forgotIdentifier}
                         onChange={(e) => setForgotIdentifier(e.target.value)}
                         className="w-full pl-10 pr-3.5 py-3 rounded-2xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-indigo-600 focus:ring-4 focus:ring-indigo-100 outline-hidden font-medium transition"
                       />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="font-bold text-slate-700 block mb-1.5">Kênh nhận mã OTP:</label>
+                    <div className="grid grid-cols-3 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setOtpChannel('ALL')}
+                        className={`p-2.5 rounded-xl border text-center transition cursor-pointer flex flex-col items-center gap-1 ${
+                          otpChannel === 'ALL'
+                            ? 'bg-indigo-50 border-indigo-600 text-indigo-700 font-bold'
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span className="text-sm">🔔</span>
+                        <span className="text-[10px]">Cả Email & SMS</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOtpChannel('EMAIL')}
+                        className={`p-2.5 rounded-xl border text-center transition cursor-pointer flex flex-col items-center gap-1 ${
+                          otpChannel === 'EMAIL'
+                            ? 'bg-indigo-50 border-indigo-600 text-indigo-700 font-bold'
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span className="text-sm">✉️</span>
+                        <span className="text-[10px]">Chỉ Email</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setOtpChannel('SMS')}
+                        className={`p-2.5 rounded-xl border text-center transition cursor-pointer flex flex-col items-center gap-1 ${
+                          otpChannel === 'SMS'
+                            ? 'bg-indigo-50 border-indigo-600 text-indigo-700 font-bold'
+                            : 'bg-slate-50 border-slate-200 text-slate-600 hover:bg-slate-100'
+                        }`}
+                      >
+                        <span className="text-sm">📱</span>
+                        <span className="text-[10px]">Chỉ SMS</span>
+                      </button>
                     </div>
                   </div>
 
@@ -643,7 +709,7 @@ export const LoginView = () => {
                     {isForgotLoading ? (
                       <>
                         <RefreshCw className="w-4 h-4 animate-spin" />
-                        Đang tạo mã OTP...
+                        Đang gửi mã OTP...
                       </>
                     ) : (
                       <>
@@ -678,11 +744,34 @@ export const LoginView = () => {
                   </p>
                 </div>
 
+                {(sentInfo.email || sentInfo.phone) && (
+                  <div className="mt-4 p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-100 text-slate-800 text-xs space-y-2">
+                    <div className="font-bold text-indigo-900 flex items-center gap-1.5 text-[11px]">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>Mã xác thực OTP đã được gửi đến:</span>
+                    </div>
+                    <div className="space-y-1 pl-5 text-[11px] font-medium text-slate-600">
+                      {sentInfo.email && (
+                        <div className="flex items-center gap-2">
+                          <span className="w-4 text-center">✉️</span>
+                          <span>Email: <strong className="text-indigo-950 font-mono font-bold">{sentInfo.email}</strong></span>
+                        </div>
+                      )}
+                      {sentInfo.phone && (
+                        <div className="flex items-center gap-2">
+                          <span className="w-4 text-center">📱</span>
+                          <span>Số điện thoại: <strong className="text-indigo-950 font-mono font-bold">{sentInfo.phone}</strong></span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
                 {generatedOtp && (
-                  <div className="mt-4 p-3.5 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between">
+                  <div className="mt-3 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center justify-between">
                     <div className="flex items-center gap-2">
                       <Sparkles className="w-4 h-4 text-amber-600" />
-                      <span>Mã OTP của bạn: <strong className="font-mono text-sm text-indigo-700">{generatedOtp}</strong></span>
+                      <span>Mã OTP (demo/test): <strong className="font-mono text-sm text-indigo-700">{generatedOtp}</strong></span>
                     </div>
                     <span className="text-[10px] text-amber-700 font-semibold">(Hiệu lực 15 phút)</span>
                   </div>
@@ -707,6 +796,19 @@ export const LoginView = () => {
                       onChange={(e) => setResetCode(e.target.value)}
                       className="w-full px-3.5 py-2.5 rounded-2xl bg-slate-50 border border-slate-200 focus:bg-white focus:border-indigo-600 focus:ring-4 focus:ring-indigo-100 outline-hidden font-mono font-bold tracking-widest text-center text-sm transition"
                     />
+                  </div>
+
+                  <div className="flex items-center justify-between pt-1 text-[11px] text-slate-500">
+                    <span>Không nhận được mã?</span>
+                    <button
+                      type="button"
+                      disabled={resendCooldown > 0 || isForgotLoading}
+                      onClick={() => handleRequestOtp(null, forgotIdentifier)}
+                      className="text-indigo-600 font-bold hover:text-indigo-800 disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer flex items-center gap-1"
+                    >
+                      <RefreshCw className={`w-3 h-3 ${isForgotLoading ? 'animate-spin' : ''}`} />
+                      {resendCooldown > 0 ? `Gửi lại sau (${resendCooldown}s)` : 'Gửi lại mã OTP'}
+                    </button>
                   </div>
 
                   <div>

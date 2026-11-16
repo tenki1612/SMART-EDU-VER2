@@ -6,6 +6,7 @@ from app.modules.accounts.models import User
 from app.core.security import verify_password, create_access_token, get_password_hash
 from app.core.exceptions import BusinessException, NotFoundException, ConflictException, ForbiddenException
 from app.core.permissions import RoleEnum
+from app.core.notification import dispatch_otp, mask_email, mask_phone
 from app.modules.auth.schemas import (
     LoginRequest, RegisterRequest, TokenResponse,
     ForgotPasswordRequest, ForgotPasswordResponse,
@@ -279,10 +280,10 @@ class AuthService:
 
     @staticmethod
     def forgot_password(db: Session, req: ForgotPasswordRequest) -> ForgotPasswordResponse:
-        """Tạo mã OTP xác thực khôi phục mật khẩu"""
+        """Tạo mã OTP xác thực khôi phục mật khẩu và gửi về Email / Số điện thoại (SMS)"""
         identifier = req.identifier.strip()
         user = db.query(User).filter(
-            (User.username == identifier) | (User.email == identifier),
+            (User.username == identifier) | (User.email == identifier) | (User.phone == identifier),
             User.is_deleted == False
         ).first()
 
@@ -297,11 +298,37 @@ class AuthService:
         user.reset_token_expires_at = datetime.now(timezone.utc) + timedelta(minutes=RESET_CODE_EXPIRY_MINUTES)
         db.commit()
 
+        # Điều phối gửi mã OTP qua Email và/hoặc SMS
+        dispatch_res = dispatch_otp(
+            user_email=user.email,
+            user_phone=user.phone,
+            full_name=user.full_name,
+            otp_code=otp_code,
+            channel=req.channel or "ALL",
+            expires_in_minutes=RESET_CODE_EXPIRY_MINUTES
+        )
+
+        channels = dispatch_res["channels"]
+        sent_email = dispatch_res["sent_to_email"]
+        sent_phone = dispatch_res["sent_to_phone"]
+
+        destinations = []
+        if "EMAIL" in channels and sent_email:
+            destinations.append(f"email {sent_email}")
+        if "SMS" in channels and sent_phone:
+            destinations.append(f"số điện thoại {sent_phone}")
+
+        dest_text = " và ".join(destinations) if destinations else "email và số điện thoại của bạn"
+        user_message = f"Mã xác thực OTP đã được gửi đến {dest_text} (Hiệu lực: {RESET_CODE_EXPIRY_MINUTES} phút)."
+
         return ForgotPasswordResponse(
             identifier=identifier,
             reset_code=otp_code,
             expires_in_minutes=RESET_CODE_EXPIRY_MINUTES,
-            message=f"Mã OTP khôi phục mật khẩu đã được gửi (Mã demo: {otp_code}). Mã có hiệu lực trong {RESET_CODE_EXPIRY_MINUTES} phút."
+            message=user_message,
+            sent_to_email=sent_email,
+            sent_to_phone=sent_phone,
+            channels=channels
         )
 
     @staticmethod
@@ -309,7 +336,7 @@ class AuthService:
         """Xác thực mã OTP và đặt mật khẩu mới, đồng thời giải phóng khóa tài khoản"""
         identifier = req.identifier.strip()
         user = db.query(User).filter(
-            (User.username == identifier) | (User.email == identifier),
+            (User.username == identifier) | (User.email == identifier) | (User.phone == identifier),
             User.is_deleted == False
         ).first()
 
